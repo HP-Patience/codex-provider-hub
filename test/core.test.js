@@ -91,6 +91,7 @@ test('model catalog carries Codex UI metadata and namespaced slugs', () => {
   assert.match(catalog.models[0].display_name, /Acme Cloud/);
   assert.equal(catalog.models[0].visibility, 'list');
   assert.equal(catalog.models[0].context_window, 200000);
+  assert.ok(catalog.models.every((model) => model.support_verbosity === false));
 });
 
 test('Codex snippet points at the local gateway and first aggregated model', () => {

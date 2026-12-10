@@ -661,7 +661,8 @@ async function handleApplyCodex() {
   try {
     const result = await api('/api/codex/apply', { method: 'POST', body: '{}' });
     await refreshState(app.currentId);
-    showToast(result.backupPath ? '配置已更新，原配置已备份' : '配置已写入，请重启 Codex');
+    const status = result.backupPath ? '配置已更新，原配置已备份' : '配置已写入';
+    showToast(`${status}。请完全退出并重开 Codex，再新建会话。`);
   } catch (error) {
     showToast(error.message, 'error');
   } finally {
