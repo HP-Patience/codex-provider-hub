@@ -13,7 +13,7 @@
   <a href="https://github.com/HP-Patience/codex-provider-hub/issues"><img src="https://img.shields.io/github/issues/HP-Patience/codex-provider-hub?style=flat-square" alt="Open issues"></a>
   <a href="https://github.com/HP-Patience/codex-provider-hub/commits/main"><img src="https://img.shields.io/github/last-commit/HP-Patience/codex-provider-hub?style=flat-square" alt="Last commit"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/HP-Patience/codex-provider-hub?style=flat-square" alt="MIT license"></a>
-  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2018-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 18 or newer"></a>
+  <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite_6_%2B_Node_%E2%89%A5_18-0f766e?style=flat-square&logo=vite&logoColor=white" alt="Vite 6 and Node.js 18 or newer"></a>
 </p>
 
 ## 它解决什么问题
@@ -49,16 +49,24 @@
 ```powershell
 git clone https://github.com/HP-Patience/codex-provider-hub.git
 cd codex-provider-hub
+npm install
+npm run dev
+```
+
+开发模式会同时启动：
+
+- Vite 前端与热重载：`http://127.0.0.1:5173`
+- 本地网关：`http://127.0.0.1:8787/v1`
+
+打开 `http://127.0.0.1:5173` 即可使用，修改 `src/` 下的文件会自动热更新。
+
+生产模式：
+
+```powershell
 npm start
 ```
 
-打开：
-
-```text
-http://127.0.0.1:8787
-```
-
-Windows 也可以双击 `启动 Provider Hub.bat`。
+它会先构建 `dist/`，再通过 `http://127.0.0.1:8787` 提供页面和网关。Windows 也可以双击 `启动 Provider Hub.bat` 启动开发模式。
 
 ## 使用流程
 
@@ -129,10 +137,15 @@ ccs-acme-cloud/gpt-5.2
 ```text
 data/providers.json        明文供应商配置与 API Key（不提交到 Git）
 data/model-catalog.json    Codex 模型目录
-public/                    前端页面
+index.html                 Vite 页面入口
+src/app.js                 前端逻辑
+src/styles.css             前端样式
 lib/core.js                路由、模型目录和 TOML 生成
 lib/store.js               明文 JSON 持久化
 server.js                  HTTP API 与转发网关
+vite.config.mjs            Vite 开发代理与构建配置
+scripts/dev.js             同时启动 Vite 和本地网关
+dist/                      生产构建产物
 ```
 
 - 服务默认只监听 `127.0.0.1`
@@ -158,6 +171,13 @@ Codex 使用 `wire_api = "responses"`，因此上游必须支持 Responses API�
 ## 开发
 
 ```powershell
+npm run dev
+```
+
+Vite 在 `5173` 端口提供页面和热重载，并把 `/api`、`/v1` 请求代理到 `8787` 的本地网关。
+
+```powershell
+npm run build
 npm test
 ```
 
@@ -166,3 +186,4 @@ npm test
 ## License
 
 [MIT](./LICENSE)
+

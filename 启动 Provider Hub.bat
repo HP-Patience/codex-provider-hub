@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-node server.js
+call npm run dev
 pause

@@ -297,7 +297,7 @@ p {
 .panel {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 13px;
   box-shadow: var(--shadow);
 }
 
@@ -1058,3 +1058,5 @@ select:focus {
   color: var(--danger);
   background: var(--danger-soft);
 }
+
+

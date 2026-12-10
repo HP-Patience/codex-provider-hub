@@ -7,3 +7,5 @@ data/*.tmp-*
 Thumbs.db
 
 docs/superpowers/
+
+dist/

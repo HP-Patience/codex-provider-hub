@@ -239,7 +239,7 @@ function timestamp() {
 function createHubServer(options = {}) {
   const dataDir = path.resolve(options.dataDir || path.join(__dirname, 'data'));
   const codexHome = path.resolve(options.codexHome || defaultCodexHome());
-  const publicDir = path.resolve(options.publicDir || path.join(__dirname, 'public'));
+  const publicDir = path.resolve(options.publicDir || path.join(__dirname, 'dist'));
   const providersPath = path.join(dataDir, 'providers.json');
   const catalogPath = path.join(dataDir, 'model-catalog.json');
   const configPath = path.join(codexHome, 'config.toml');
@@ -705,6 +705,7 @@ module.exports = {
   fetchModels,
   parseModelResponse,
 };
+
 
 
 

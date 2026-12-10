@@ -5,11 +5,17 @@
   "description": "Plaintext multi-provider aggregator for Codex",
   "type": "commonjs",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node --watch server.js",
+    "dev": "node scripts/dev.js",
+    "build": "vite build",
+    "start": "npm run build && node server.js",
+    "serve": "node server.js",
+    "preview": "vite preview",
     "test": "node --test"
   },
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1"
   }
 }
