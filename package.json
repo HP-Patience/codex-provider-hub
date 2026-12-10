@@ -1,0 +1,15 @@
+{
+  "name": "codex-provider-hub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plaintext multi-provider aggregator for Codex",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

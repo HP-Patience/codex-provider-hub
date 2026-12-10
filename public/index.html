@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Provider Hub · Codex 多供应商聚合器</title>
+  <meta name="description" content="在本机聚合多个 OpenAI 兼容供应商，并为 Codex 配置模型、上下文窗口和思考等级。">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230f766e'/%3E%3Cpath d='M17 19h13v8h-5v18h-8V19Zm17 0h13v8h-5v18h-8V19Z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">P</span>
+        <div>
+          <h1>Provider Hub</h1>
+          <p>Codex 多供应商聚合器</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <div class="status-pill" id="liveChip">
+          <span class="status-dot"></span>
+          <span id="liveText">正在连接</span>
+        </div>
+        <button class="btn btn-primary" id="applyCodexBtn" type="button">写入 Codex 配置</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="summary-grid" aria-label="运行概览">
+        <article class="summary-card endpoint-card">
+          <div class="summary-title">本地网关</div>
+          <div class="endpoint-row">
+            <code id="gatewayUrl">http://127.0.0.1:8787/v1</code>
+            <button class="text-button" id="copyGatewayBtn" type="button">复制</button>
+          </div>
+        </article>
+        <article class="summary-card compact-card">
+          <div class="summary-title">供应商</div>
+          <strong id="statProviders">0</strong>
+        </article>
+        <article class="summary-card compact-card">
+          <div class="summary-title">可用模型</div>
+          <strong id="statModels">0</strong>
+        </article>
+      </section>
+
+      <section class="workspace">
+        <aside class="panel provider-panel">
+          <div class="panel-header">
+            <div>
+              <h2>供应商</h2>
+              <p>管理连接和模型配置</p>
+            </div>
+            <button class="icon-button" id="addProviderBtn" type="button" aria-label="添加供应商">＋</button>
+          </div>
+          <div class="provider-list" id="providerList"></div>
+        </aside>
+
+        <section class="panel editor-panel">
+          <div class="empty-state" id="editorEmpty">
+            <div class="empty-icon" aria-hidden="true">＋</div>
+            <h2>添加第一个供应商</h2>
+            <p>填写上游地址和 API Key，然后为每个模型设置上下文窗口与思考等级。</p>
+            <button class="btn btn-primary" id="emptyAddBtn" type="button">添加供应商</button>
+          </div>
+
+          <form class="provider-form" id="providerForm" hidden novalidate>
+            <div class="form-header">
+              <div>
+                <h2 id="formTitle">新增供应商</h2>
+                <p>这些配置只保存在本机。</p>
+              </div>
+              <label class="switch-field">
+                <input id="providerEnabled" name="enabled" type="checkbox" checked>
+                <span class="switch" aria-hidden="true"></span>
+                <span>参与聚合</span>
+              </label>
+            </div>
+
+            <div class="basic-fields">
+              <label class="field">
+                <span>供应商名称</span>
+                <input id="providerName" name="name" type="text" autocomplete="off" placeholder="例如：Command Code" required>
+              </label>
+              <label class="field">
+                <span>Base URL</span>
+                <input id="providerBaseUrl" name="baseUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1" required>
+              </label>
+              <label class="field field-full">
+                <span>API Key</span>
+                <input id="providerApiKey" name="apiKey" type="text" autocomplete="off" spellcheck="false" placeholder="sk-...">
+              </label>
+            </div>
+
+            <section class="models-editor" aria-labelledby="modelsEditorTitle">
+              <div class="section-bar">
+                <div>
+                  <h3 id="modelsEditorTitle">模型配置</h3>
+                  <p id="modelEditorHint">每个模型可以单独设置上下文窗口和思考等级。</p>
+                </div>
+                <div class="section-actions">
+                  <button class="btn btn-secondary" id="fetchModelsBtn" type="button">从上游拉取</button>
+                  <button class="btn btn-secondary" id="addModelBtn" type="button">添加模型</button>
+                </div>
+              </div>
+              <div class="model-config-list" id="modelConfigList"></div>
+            </section>
+
+            <div class="form-actions">
+              <button class="btn btn-danger-ghost" id="deleteProviderBtn" type="button">删除供应商</button>
+              <button class="btn btn-primary" id="saveProviderBtn" type="submit">保存供应商</button>
+            </div>
+          </form>
+        </section>
+      </section>
+
+      <section class="lower-grid">
+        <article class="panel selection-panel">
+          <div class="panel-header selection-header">
+            <div>
+              <h2>模型选择</h2>
+              <p>Codex 默认使用这里选中的模型。</p>
+            </div>
+            <span class="count-badge" id="catalogCount">0</span>
+          </div>
+          <div class="default-model-box">
+            <label for="defaultModelSelect">Codex 默认模型</label>
+            <select id="defaultModelSelect"></select>
+          </div>
+          <div class="model-list" id="modelList"></div>
+        </article>
+
+        <article class="panel config-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Codex 配置</h2>
+              <p>写入前会自动备份原配置。</p>
+            </div>
+            <button class="btn btn-secondary" id="copyConfigBtn" type="button">复制配置</button>
+          </div>
+          <pre class="config-code"><code id="configSnippet"></code></pre>
+          <div class="config-paths">
+            <div>
+              <span>config.toml</span>
+              <code id="configPath">读取中…</code>
+            </div>
+            <div>
+              <span>模型目录</span>
+              <code id="catalogPath">读取中…</code>
+            </div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

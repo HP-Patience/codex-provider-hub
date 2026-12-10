@@ -1,0 +1,9 @@
+node_modules/
+data/providers.json
+data/model-catalog.json
+data/*.tmp-*
+*.providerhub-backup-*.toml
+.DS_Store
+Thumbs.db
+
+docs/superpowers/

@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 330" role="img" aria-labelledby="title desc">
+  <title id="title">Provider Hub 使用流程</title>
+  <desc id="desc">从添加供应商到写入 Codex 配置的五个步骤：添加供应商、读取模型、设置上下文与思考等级、测试模型、写入 Codex。</desc>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      .mono { font-family: "Cascadia Code", "SFMono-Regular", Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="330" fill="#ffffff"/>
+  <text x="56" y="60" class="sans" font-size="38" font-weight="750" fill="#14211d">从供应商到 Codex，只需五步</text>
+  <text x="58" y="92" class="sans" font-size="19" fill="#68756f">所有数据保存在本机，不依赖数据库。</text>
+
+  <g>
+    <rect x="56" y="126" width="190" height="132" rx="18" fill="#f5f8f7" stroke="#dce5e1"/>
+    <circle cx="88" cy="158" r="17" fill="#0f766e"/>
+    <text x="82" y="164" class="mono" font-size="18" fill="#ffffff">1</text>
+    <text x="116" y="165" class="sans" font-size="21" font-weight="700" fill="#14211d">添加供应商</text>
+    <text x="80" y="204" class="sans" font-size="17" fill="#68756f">名称、Base URL</text>
+    <text x="80" y="230" class="sans" font-size="17" fill="#68756f">与 API Key</text>
+  </g>
+
+  <path d="M250 192 L278 192" stroke="#96aaa3" stroke-width="2"/>
+  <path d="M270 183 L279 192 L270 201" fill="none" stroke="#96aaa3" stroke-width="2"/>
+
+  <g>
+    <rect x="282" y="126" width="190" height="132" rx="18" fill="#f5f8f7" stroke="#dce5e1"/>
+    <circle cx="314" cy="158" r="17" fill="#0f766e"/>
+    <text x="308" y="164" class="mono" font-size="18" fill="#ffffff">2</text>
+    <text x="342" y="165" class="sans" font-size="21" font-weight="700" fill="#14211d">读取模型</text>
+    <text x="306" y="204" class="sans" font-size="17" fill="#68756f">自动拉取或手动</text>
+    <text x="306" y="230" class="sans" font-size="17" fill="#68756f">添加模型名称</text>
+  </g>
+
+  <path d="M476 192 L504 192" stroke="#96aaa3" stroke-width="2"/>
+  <path d="M496 183 L505 192 L496 201" fill="none" stroke="#96aaa3" stroke-width="2"/>
+
+  <g>
+    <rect x="508" y="126" width="190" height="132" rx="18" fill="#f5f8f7" stroke="#dce5e1"/>
+    <circle cx="540" cy="158" r="17" fill="#0f766e"/>
+    <text x="534" y="164" class="mono" font-size="18" fill="#ffffff">3</text>
+    <text x="568" y="165" class="sans" font-size="21" font-weight="700" fill="#14211d">配置能力</text>
+    <text x="532" y="204" class="sans" font-size="17" fill="#68756f">上下文窗口与</text>
+    <text x="532" y="230" class="sans" font-size="17" fill="#68756f">可用思考等级</text>
+  </g>
+
+  <path d="M702 192 L730 192" stroke="#96aaa3" stroke-width="2"/>
+  <path d="M722 183 L731 192 L722 201" fill="none" stroke="#96aaa3" stroke-width="2"/>
+
+  <g>
+    <rect x="734" y="126" width="190" height="132" rx="18" fill="#f5f8f7" stroke="#dce5e1"/>
+    <circle cx="766" cy="158" r="17" fill="#0f766e"/>
+    <text x="760" y="164" class="mono" font-size="18" fill="#ffffff">4</text>
+    <text x="794" y="165" class="sans" font-size="21" font-weight="700" fill="#14211d">测试模型</text>
+    <text x="758" y="204" class="sans" font-size="17" fill="#68756f">真实调用一次</text>
+    <text x="758" y="230" class="sans" font-size="17" fill="#68756f">查看耗时与结果</text>
+  </g>
+
+  <path d="M928 192 L956 192" stroke="#96aaa3" stroke-width="2"/>
+  <path d="M948 183 L957 192 L948 201" fill="none" stroke="#96aaa3" stroke-width="2"/>
+
+  <g>
+    <rect x="960" y="126" width="184" height="132" rx="18" fill="#e6f3f0" stroke="#b7dcd4"/>
+    <circle cx="992" cy="158" r="17" fill="#0f766e"/>
+    <text x="986" y="164" class="mono" font-size="18" fill="#ffffff">5</text>
+    <text x="1020" y="165" class="sans" font-size="21" font-weight="700" fill="#14211d">写入 Codex</text>
+    <text x="984" y="204" class="sans" font-size="17" fill="#52645d">备份原配置后</text>
+    <text x="984" y="230" class="sans" font-size="17" fill="#52645d">写入统一入口</text>
+  </g>
+
+  <rect x="56" y="282" width="1088" height="28" rx="14" fill="#f3f6f5"/>
+  <text x="74" y="302" class="mono" font-size="16" fill="#52645d">Codex → http://127.0.0.1:8787/v1 → ccs-provider/model → upstream provider</text>
+</svg>

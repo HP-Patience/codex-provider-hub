@@ -1,0 +1,168 @@
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="Provider Hub：把多个 OpenAI 兼容供应商聚合成一个本地 Codex 入口">
+</p>
+
+<p align="center">
+  <strong>面向需要同时使用多家 OpenAI 兼容供应商的 Codex 用户。</strong><br>
+  一个本地地址聚合模型、上下文窗口、思考等级和真实模型测试，不需要数据库。
+</p>
+
+<p align="center">
+  <a href="https://github.com/HP-Patience/codex-provider-hub/stargazers"><img src="https://img.shields.io/github/stars/HP-Patience/codex-provider-hub?style=flat-square&logo=github" alt="GitHub stars"></a>
+  <a href="https://github.com/HP-Patience/codex-provider-hub/network/members"><img src="https://img.shields.io/github/forks/HP-Patience/codex-provider-hub?style=flat-square&logo=github" alt="GitHub forks"></a>
+  <a href="https://github.com/HP-Patience/codex-provider-hub/issues"><img src="https://img.shields.io/github/issues/HP-Patience/codex-provider-hub?style=flat-square" alt="Open issues"></a>
+  <a href="https://github.com/HP-Patience/codex-provider-hub/commits/main"><img src="https://img.shields.io/github/last-commit/HP-Patience/codex-provider-hub?style=flat-square" alt="Last commit"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/HP-Patience/codex-provider-hub?style=flat-square" alt="MIT license"></a>
+  <a href="https://nodejs.org/"><img src="https://img.shields.io/badge/Node.js-%E2%89%A5%2018-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js 18 or newer"></a>
+</p>
+
+## 它解决什么问题
+
+当你有多个 Codex 供应商时，通常需要反复修改 `config.toml`、维护多份模型列表，并确认每个模型到底属于哪一家。Provider Hub 把这些工作集中到一个本地界面里：
+
+- Codex 始终只连接 `http://127.0.0.1:8787/v1`
+- 多家供应商的模型自动合并到一个选择列表
+- 每个模型独立配置上下文窗口和思考等级
+- 模型请求按 `ccs-供应商/模型` 自动路由到对应上游
+- 写入 Codex 配置前自动备份原文件
+- 不需要数据库，所有配置以明文文件保存在本机
+
+<p align="center">
+  <img src="./assets/readme/workflow.svg" width="100%" alt="Provider Hub 使用流程：添加供应商、读取模型、配置能力、测试模型、写入 Codex">
+</p>
+
+## 核心能力
+
+| 能力 | 说明 |
+| --- | --- |
+| 多供应商聚合 | 每家供应商保留自己的 Base URL、API Key 和模型列表 |
+| 模型级配置 | 每个模型可以设置上下文窗口、支持的思考等级和默认思考等级 |
+| 默认模型选择 | 在界面中直接指定 Codex 启动时使用的模型 |
+| 真实模型测试 | 调用上游 `/responses`，显示状态、耗时、思考等级和响应摘要 |
+| 明文配置 | `data/providers.json` 保存完整配置，方便检查和迁移 |
+| 一键写入 | 修改 `~/.codex/config.toml` 前自动生成时间戳备份 |
+
+## 快速开始
+
+要求 Node.js 18 或更高版本。
+
+```powershell
+git clone https://github.com/HP-Patience/codex-provider-hub.git
+cd codex-provider-hub
+npm start
+```
+
+打开：
+
+```text
+http://127.0.0.1:8787
+```
+
+Windows 也可以双击 `启动 Provider Hub.bat`。
+
+## 使用流程
+
+1. 添加供应商，填写名称、Base URL 和 API Key。
+2. 点击“从上游拉取”读取 `/models`，或手动添加模型。
+3. 为每个模型设置上下文窗口、可用思考等级和默认思考等级。
+4. 点击“测试模型”，确认模型实际可用。
+5. 在“模型选择”中指定 Codex 默认模型。
+6. 点击“写入 Codex 配置”。
+7. 彻底退出并重新打开 Codex。
+
+## Codex 配置
+
+Provider Hub 会生成类似下面的配置：
+
+```toml
+model_provider = "providerhub"
+model = "ccs-commandcode/deepseek/deepseek-v4.1-flash"
+model_catalog_json = "E:\\path\\to\\data\\model-catalog.json"
+model_reasoning_effort = "high"
+
+[model_providers.providerhub]
+name = "Provider Hub"
+base_url = "http://127.0.0.1:8787/v1"
+wire_api = "responses"
+requires_openai_auth = false
+```
+
+写回前会备份到：
+
+```text
+~/.codex/config.toml.providerhub-backup-<时间戳>
+```
+
+## 模型路由
+
+供应商 key 是 `acme-cloud`、上游模型是 `gpt-5.2` 时，Codex 看到的模型 ID 是：
+
+```text
+ccs-acme-cloud/gpt-5.2
+```
+
+请求进入本地网关后，会依次完成：
+
+```text
+解析供应商 → 找到对应 Base URL 和 API Key → 还原模型名 → 转发到上游
+```
+
+未知或已停用的供应商不会静默回落到其他供应商。
+
+## 模型测试
+
+界面中有两个测试入口：
+
+- 供应商模型配置行：测试当前表单中的配置
+- 模型选择列表：测试已保存的聚合模型
+
+测试会真实请求一次上游模型，可能产生调用费用。结果包含：
+
+- 成功或失败
+- HTTP 状态
+- 响应耗时
+- 使用的默认思考等级
+- 返回文本摘要
+
+## 数据与安全
+
+```text
+data/providers.json        明文供应商配置与 API Key（不提交到 Git）
+data/model-catalog.json    Codex 模型目录
+public/                    前端页面
+lib/core.js                路由、模型目录和 TOML 生成
+lib/store.js               明文 JSON 持久化
+server.js                  HTTP API 与转发网关
+```
+
+- 服务默认只监听 `127.0.0.1`
+- API Key 明文保存在本机
+- `data/providers.json` 和生成的模型目录已被 `.gitignore` 排除
+- 不要直接分享包含密钥的项目目录
+- 如果需要局域网访问，请自行增加鉴权与 HTTPS
+
+## 兼容范围
+
+当前版本面向支持 OpenAI Responses API 的上游：
+
+- `POST /v1/responses`
+- `POST /v1/responses/compact`
+- `POST /v1/chat/completions`
+- `GET /v1/models`
+- `POST /api/test-model`
+
+Codex 使用 `wire_api = "responses"`，因此上游必须支持 Responses API。只支持 Chat Completions、但不支持 Responses API 的供应商不会自动转换协议。
+
+选择思考等级时，请只勾选上游实际支持的档位；部分供应商会拒绝未知的 reasoning effort。
+
+## 开发
+
+```powershell
+npm test
+```
+
+测试覆盖供应商 CRUD、明文持久化、模型目录、默认模型、配置写入、工作流路由和模型测试。
+
+## License
+
+[MIT](./LICENSE)
