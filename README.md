@@ -13,7 +13,7 @@
   <a href="https://github.com/HP-Patience/codex-provider-hub/issues"><img src="https://img.shields.io/github/issues/HP-Patience/codex-provider-hub?style=flat-square" alt="Open issues"></a>
   <a href="https://github.com/HP-Patience/codex-provider-hub/commits/main"><img src="https://img.shields.io/github/last-commit/HP-Patience/codex-provider-hub?style=flat-square" alt="Last commit"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/HP-Patience/codex-provider-hub?style=flat-square" alt="MIT license"></a>
-  <a href="https://vite.dev/"><img src="https://img.shields.io/badge/Vite_6_%2B_Node_%E2%89%A5_18-0f766e?style=flat-square&logo=vite&logoColor=white" alt="Vite 6 and Node.js 18 or newer"></a>
+  <a href="https://fastify.dev/"><img src="https://img.shields.io/badge/Fastify_5_%2B_Node_%E2%89%A5_20-0f766e?style=flat-square&logo=fastify&logoColor=white" alt="Fastify 5 and Node.js 20 or newer"></a>
 </p>
 
 ## 它解决什么问题
@@ -44,7 +44,7 @@
 
 ## 快速开始
 
-要求 Node.js 18 或更高版本。
+要求 Node.js 20 或更高版本，后端使用 Fastify 5。
 
 ```powershell
 git clone https://github.com/HP-Patience/codex-provider-hub.git
@@ -142,7 +142,7 @@ src/app.js                 前端逻辑
 src/styles.css             前端样式
 lib/core.js                路由、模型目录和 TOML 生成
 lib/store.js               明文 JSON 持久化
-server.js                  HTTP API 与转发网关
+server.js                  Fastify HTTP API 与转发网关
 vite.config.mjs            Vite 开发代理与构建配置
 scripts/dev.js             同时启动 Vite 和本地网关
 dist/                      生产构建产物

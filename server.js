@@ -1,8 +1,9 @@
 const fs = require('node:fs');
-const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
+const Fastify = require('fastify');
+const fastifyStatic = require('@fastify/static');
 
 const {
   decodeModelId,
@@ -20,52 +21,21 @@ const { createStore, writeJsonAtomic } = require('./lib/store');
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const DEFAULT_PORT = 8787;
 
-function sendJson(res, status, body) {
-  if (res.headersSent) return;
-  const payload = `${JSON.stringify(body, null, 2)}\n`;
-  res.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'content-length': Buffer.byteLength(payload),
-    'cache-control': 'no-store',
-  });
-  res.end(payload);
+function sendJson(reply, status, body) {
+  return reply
+    .code(status)
+    .type('application/json; charset=utf-8')
+    .header('cache-control', 'no-store')
+    .send(body);
 }
 
-function sendError(res, status, message, details) {
-  sendJson(res, status, {
+function sendError(reply, status, message, details) {
+  return sendJson(reply, status, {
     error: {
       message,
       ...(details ? { details } : {}),
     },
   });
-}
-
-function readBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    let total = 0;
-    req.on('data', (chunk) => {
-      total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('请求体过大'));
-        req.destroy();
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
-  });
-}
-
-async function readJson(req) {
-  const text = await readBody(req);
-  if (!text.trim()) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error('请求体不是有效 JSON');
-  }
 }
 
 function cleanModels(value) {
@@ -284,7 +254,7 @@ function createHubServer(options = {}) {
     if (explicit) return explicit.replace(/\/+$/, '').endsWith('/v1')
       ? explicit.replace(/\/+$/, '')
       : `${explicit.replace(/\/+$/, '')}/v1`;
-    const address = server.address();
+    const address = app.server.address();
     const port = address && typeof address === 'object' ? address.port : DEFAULT_PORT;
     return `http://127.0.0.1:${port}/v1`;
   }
@@ -429,40 +399,38 @@ function createHubServer(options = {}) {
     return provider ? { provider, upstreamModel: decoded.model } : false;
   }
 
-  function copyProxyRequestHeaders(req) {
+  function copyProxyRequestHeaders(request) {
     const headers = {};
-    for (const [key, value] of Object.entries(req.headers)) {
-      if (['host', 'authorization', 'content-length', 'accept-encoding', 'connection'].includes(key)) continue;
+    for (const [key, value] of Object.entries(request.headers)) {
+      if (['host', 'authorization', 'content-length', 'transfer-encoding', 'accept-encoding', 'connection'].includes(key)) continue;
       if (value !== undefined) headers[key] = value;
     }
     return headers;
   }
 
-  function copyProxyResponseHeaders(upstream, res) {
+  function copyProxyResponseHeaders(upstream, reply) {
     for (const [key, value] of upstream.headers) {
       if (['content-encoding', 'content-length', 'transfer-encoding', 'connection'].includes(key)) continue;
-      res.setHeader(key, value);
+      reply.header(key, value);
     }
   }
 
-  async function proxyOpenAi(req, res, endpoint) {
-    const body = await readJson(req);
+  async function proxyOpenAi(request, reply, endpoint) {
+    const body = request.body && typeof request.body === 'object' ? request.body : {};
     const target = routeTarget(body);
     if (target === null) {
-      sendError(res, 400, '模型 ID 必须使用 ccs-供应商/模型 的形式', {
-        model: body?.model || null,
+      return sendError(reply, 400, '模型 ID 必须使用 ccs-供应商/模型 的形式', {
+        model: body.model || null,
       });
-      return;
     }
     if (target === false) {
-      sendError(res, 400, '找不到该聚合模型，请检查供应商是否启用、模型是否仍在列表中', {
-        model: body?.model || null,
+      return sendError(reply, 400, '找不到该聚合模型，请检查供应商是否启用、模型是否仍在列表中', {
+        model: body.model || null,
       });
-      return;
     }
 
     const upstreamBody = { ...body, model: target.upstreamModel };
-    const headers = copyProxyRequestHeaders(req);
+    const headers = copyProxyRequestHeaders(request);
     headers['content-type'] = 'application/json';
     if (target.provider.apiKey) headers.authorization = `Bearer ${target.provider.apiKey}`;
 
@@ -474,210 +442,181 @@ function createHubServer(options = {}) {
         body: JSON.stringify(upstreamBody),
       });
     } catch (error) {
-      sendError(res, 502, `上游连接失败: ${error.message}`);
-      return;
+      return sendError(reply, 502, `上游连接失败: ${error.message}`);
     }
 
-    res.statusCode = upstream.status;
-    copyProxyResponseHeaders(upstream, res);
-    if (!upstream.body) {
-      res.end();
-      return;
-    }
-    const stream = Readable.fromWeb(upstream.body);
-    stream.on('error', (error) => {
-      if (!res.headersSent) sendError(res, 502, error.message);
-      else res.destroy(error);
-    });
-    stream.pipe(res);
+    reply.code(upstream.status);
+    copyProxyResponseHeaders(upstream, reply);
+    if (!upstream.body) return reply.send();
+
+    return reply.send(Readable.fromWeb(upstream.body));
   }
 
-  function serveStatic(req, res, pathname) {
-    let relative;
+  const app = Fastify({
+    bodyLimit: MAX_BODY_BYTES,
+    logger: options.logger || false,
+  });
+
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
+    const text = body.trim();
+    if (!text) return done(null, {});
     try {
-      relative = decodeURIComponent(pathname);
+      return done(null, JSON.parse(text));
     } catch {
-      sendError(res, 400, '路径无效');
-      return;
-    }
-    if (relative === '/') relative = '/index.html';
-    const candidate = path.resolve(publicDir, `.${relative}`);
-    if (candidate !== publicDir && !candidate.startsWith(`${publicDir}${path.sep}`)) {
-      sendError(res, 403, '禁止访问');
-      return;
-    }
-    let filePath = candidate;
-    try {
-      if (fs.statSync(filePath).isDirectory()) filePath = path.join(filePath, 'index.html');
-      const stat = fs.statSync(filePath);
-      if (!stat.isFile()) throw new Error('not a file');
-      const ext = path.extname(filePath).toLowerCase();
-      const types = {
-        '.html': 'text/html; charset=utf-8',
-        '.css': 'text/css; charset=utf-8',
-        '.js': 'text/javascript; charset=utf-8',
-        '.json': 'application/json; charset=utf-8',
-        '.svg': 'image/svg+xml',
-        '.png': 'image/png',
-        '.ico': 'image/x-icon',
-      };
-      res.writeHead(200, {
-        'content-type': types[ext] || 'application/octet-stream',
-        'content-length': stat.size,
-        'cache-control': 'no-cache',
-      });
-      if (req.method === 'HEAD') res.end();
-      else fs.createReadStream(filePath).pipe(res);
-    } catch {
-      sendError(res, 404, '页面文件不存在');
-    }
-  }
-
-  const server = http.createServer(async (req, res) => {
-    try {
-      const url = new URL(req.url, 'http://localhost');
-      const { pathname } = url;
-
-      if (req.method === 'GET' && pathname === '/health') {
-        sendJson(res, 200, { ok: true, gateway: gatewayUrl() });
-        return;
-      }
-
-      if (req.method === 'GET' && pathname === '/api/state') {
-        sendJson(res, 200, statePayload());
-        return;
-      }
-
-      if (req.method === 'PUT' && pathname === '/api/settings') {
-        const settings = updateSettings(await readJson(req));
-        if (!settings) sendError(res, 400, '默认模型不存在或未启用');
-        else sendJson(res, 200, settings);
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/api/providers') {
-        const body = await readJson(req);
-        const provider = createProvider(body);
-        sendJson(res, 201, provider);
-        return;
-      }
-
-      const providerMatch = pathname.match(/^\/api\/providers\/([^/]+)$/);
-      if (providerMatch && req.method === 'PUT') {
-        const provider = updateProvider(decodeURIComponent(providerMatch[1]), await readJson(req));
-        if (!provider) sendError(res, 404, '供应商不存在');
-        else sendJson(res, 200, provider);
-        return;
-      }
-
-      if (providerMatch && req.method === 'DELETE') {
-        const deleted = deleteProvider(decodeURIComponent(providerMatch[1]));
-        if (!deleted) sendError(res, 404, '供应商不存在');
-        else sendJson(res, 200, { ok: true });
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/api/fetch-models') {
-        const body = await readJson(req);
-        const models = await fetchModels(body.baseUrl, String(body.apiKey || ''));
-        sendJson(res, 200, { models, count: models.length });
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/api/test-model') {
-        const body = await readJson(req);
-        const { providers } = readState();
-        let provider = null;
-        let modelConfig = null;
-
-        if (body.providerId) {
-          provider = providers.find((entry) => entry.id === body.providerId);
-          modelConfig = provider?.models
-            ?.map(normalizeModelConfig)
-            .find((model) => model?.name === body.model);
-        } else {
-          provider = {
-            baseUrl: body.baseUrl,
-            apiKey: body.apiKey,
-          };
-          modelConfig = normalizeModelConfig(body.modelConfig || { name: body.model });
-        }
-
-        if (!provider || !modelConfig) {
-          sendError(res, 400, '找不到要测试的模型');
-          return;
-        }
-        const result = await testModel({
-          baseUrl: provider.baseUrl,
-          apiKey: provider.apiKey,
-          modelConfig,
-        });
-        sendJson(res, 200, result);
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/api/codex/apply') {
-        const result = applyCodexConfig();
-        sendJson(res, 200, { ok: true, ...result });
-        return;
-      }
-
-      if (req.method === 'GET' && pathname === '/v1/models') {
-        const { aggregatedModels } = readState();
-        sendJson(res, 200, {
-          object: 'list',
-          data: aggregatedModels.map((model) => ({
-            id: model.id,
-            object: 'model',
-            created: 0,
-            owned_by: model.providerName,
-            context_window: model.contextWindow,
-            reasoning_levels: model.reasoningLevels,
-            default_reasoning_level: model.defaultReasoningLevel,
-          })),
-        });
-        return;
-      }
-
-      if (req.method === 'GET' && pathname.startsWith('/v1/models/')) {
-        const id = decodeURIComponent(pathname.slice('/v1/models/'.length));
-        const row = readState().aggregatedModels.find((model) => model.id === id);
-        if (!row) sendError(res, 404, '模型不存在');
-        else sendJson(res, 200, { id: row.id, object: 'model', created: 0, owned_by: row.providerName });
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/v1/responses') {
-        await proxyOpenAi(req, res, 'responses');
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/v1/responses/compact') {
-        await proxyOpenAi(req, res, 'responses/compact');
-        return;
-      }
-
-      if (req.method === 'POST' && pathname === '/v1/chat/completions') {
-        await proxyOpenAi(req, res, 'chat/completions');
-        return;
-      }
-
-      if ((req.method === 'GET' || req.method === 'HEAD') && !pathname.startsWith('/api/') && !pathname.startsWith('/v1/')) {
-        serveStatic(req, res, pathname);
-        return;
-      }
-
-      sendError(res, 404, '接口不存在');
-    } catch (error) {
-      sendError(res, 500, error.message || '服务器内部错误');
+      const error = new Error('请求体不是有效 JSON');
+      error.statusCode = 400;
+      error.code = 'FST_ERR_CTP_INVALID_JSON_BODY';
+      return done(error);
     }
   });
+
+  app.setErrorHandler((error, request, reply) => {
+    if (reply.sent) return;
+    if (error.code === 'FST_ERR_CTP_INVALID_JSON_BODY') {
+      return sendError(reply, 400, '请求体不是有效 JSON');
+    }
+    if (error.code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
+      return sendError(reply, 413, '请求体过大');
+    }
+    const status = Number.isInteger(error.statusCode) && error.statusCode >= 400
+      ? error.statusCode
+      : 500;
+    request.log.error({ err: error }, 'request failed');
+    return sendError(reply, status, error.message || '服务器内部错误');
+  });
+
+  app.setNotFoundHandler((request, reply) => {
+    const pathname = new URL(request.raw.url || '/', 'http://localhost').pathname;
+    if (pathname.startsWith('/api/') || pathname.startsWith('/v1/')) {
+      return sendError(reply, 404, '接口不存在');
+    }
+    return sendError(reply, 404, '页面文件不存在');
+  });
+
+  app.get('/health', async (request, reply) => sendJson(reply, 200, {
+    ok: true,
+    gateway: gatewayUrl(),
+  }));
+
+  app.get('/api/state', async (request, reply) => sendJson(reply, 200, statePayload()));
+
+  app.put('/api/settings', async (request, reply) => {
+    const settings = updateSettings(request.body || {});
+    if (!settings) return sendError(reply, 400, '默认模型不存在或未启用');
+    return sendJson(reply, 200, settings);
+  });
+
+  app.post('/api/providers', async (request, reply) => {
+    const provider = createProvider(request.body || {});
+    return sendJson(reply, 201, provider);
+  });
+
+  app.put('/api/providers/:id', async (request, reply) => {
+    const provider = updateProvider(request.params.id, request.body || {});
+    if (!provider) return sendError(reply, 404, '供应商不存在');
+    return sendJson(reply, 200, provider);
+  });
+
+  app.delete('/api/providers/:id', async (request, reply) => {
+    const deleted = deleteProvider(request.params.id);
+    if (!deleted) return sendError(reply, 404, '供应商不存在');
+    return sendJson(reply, 200, { ok: true });
+  });
+
+  app.post('/api/fetch-models', async (request, reply) => {
+    const body = request.body || {};
+    const models = await fetchModels(body.baseUrl, String(body.apiKey || ''));
+    return sendJson(reply, 200, { models, count: models.length });
+  });
+
+  app.post('/api/test-model', async (request, reply) => {
+    const body = request.body || {};
+    const { providers } = readState();
+    let provider = null;
+    let modelConfig = null;
+
+    if (body.providerId) {
+      provider = providers.find((entry) => entry.id === body.providerId);
+      modelConfig = provider?.models
+        ?.map(normalizeModelConfig)
+        .find((model) => model?.name === body.model);
+    } else {
+      provider = {
+        baseUrl: body.baseUrl,
+        apiKey: body.apiKey,
+      };
+      modelConfig = normalizeModelConfig(body.modelConfig || { name: body.model });
+    }
+
+    if (!provider || !modelConfig) {
+      return sendError(reply, 400, '找不到要测试的模型');
+    }
+    const result = await testModel({
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      modelConfig,
+    });
+    return sendJson(reply, 200, result);
+  });
+
+  app.post('/api/codex/apply', async (request, reply) => {
+    const result = applyCodexConfig();
+    return sendJson(reply, 200, { ok: true, ...result });
+  });
+
+  app.get('/v1/models', async (request, reply) => {
+    const { aggregatedModels } = readState();
+    return sendJson(reply, 200, {
+      object: 'list',
+      data: aggregatedModels.map((model) => ({
+        id: model.id,
+        object: 'model',
+        created: 0,
+        owned_by: model.providerName,
+        context_window: model.contextWindow,
+        reasoning_levels: model.reasoningLevels,
+        default_reasoning_level: model.defaultReasoningLevel,
+      })),
+    });
+  });
+
+  app.get('/v1/models/*', async (request, reply) => {
+    let id;
+    try {
+      const pathname = new URL(request.raw.url || '/', 'http://localhost').pathname;
+      id = decodeURIComponent(pathname.slice('/v1/models/'.length));
+    } catch {
+      return sendError(reply, 400, '模型 ID 无效');
+    }
+    const row = readState().aggregatedModels.find((model) => model.id === id);
+    if (!row) return sendError(reply, 404, '模型不存在');
+    return sendJson(reply, 200, { id: row.id, object: 'model', created: 0, owned_by: row.providerName });
+  });
+
+  app.post('/v1/responses', async (request, reply) => proxyOpenAi(request, reply, 'responses'));
+  app.post('/v1/responses/compact', async (request, reply) => proxyOpenAi(request, reply, 'responses/compact'));
+  app.post('/v1/chat/completions', async (request, reply) => proxyOpenAi(request, reply, 'chat/completions'));
+
+  if (fs.existsSync(publicDir)) {
+    app.register(fastifyStatic, {
+      root: publicDir,
+      prefix: '/',
+      wildcard: false,
+      index: ['index.html'],
+      setHeaders: (reply) => {
+        reply.header('cache-control', 'no-cache');
+      },
+    });
+  } else {
+    app.get('/', async (request, reply) => sendError(reply, 404, '页面文件不存在'));
+  }
 
   const initialState = readState();
   writeCatalog(initialState.providers, initialState.settings.defaultModel);
 
   return {
-    server,
+    server: app,
+    app,
     store,
     providersPath,
     catalogPath,
@@ -685,19 +624,24 @@ function createHubServer(options = {}) {
   };
 }
 
-if (require.main === module) {
+async function start() {
   const host = process.env.HOST || '127.0.0.1';
   const port = Number(process.env.PORT || DEFAULT_PORT);
-  const hub = createHubServer();
-  hub.server.on('error', (error) => {
-    console.error(`Provider Hub 启动失败: ${error.message}`);
-    process.exitCode = 1;
-  });
-  hub.server.listen(port, host, () => {
+  const hub = createHubServer({ logger: process.env.LOG_LEVEL ? { level: process.env.LOG_LEVEL } : false });
+
+  try {
+    await hub.server.listen({ port, host });
     console.log(`Provider Hub 已启动: http://${host}:${port}`);
     console.log(`Codex Base URL: http://127.0.0.1:${port}/v1`);
     console.log(`配置文件: ${hub.configPath}`);
-  });
+  } catch (error) {
+    console.error(`Provider Hub 启动失败: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+if (require.main === module) {
+  void start();
 }
 
 module.exports = {
@@ -705,14 +649,3 @@ module.exports = {
   fetchModels,
   parseModelResponse,
 };
-
-
-
-
-
-
-
-
-
-
-

@@ -8,6 +8,11 @@ const path = require('node:path');
 const { createHubServer } = require('../server');
 
 async function listen(server) {
+  await server.listen({ port: 0, host: '127.0.0.1' });
+  return server.server.address().port;
+}
+
+async function listenNode(server) {
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
@@ -16,6 +21,10 @@ async function listen(server) {
 }
 
 function close(server) {
+  return server.close();
+}
+
+function closeNode(server) {
   return new Promise((resolve) => server.close(resolve));
 }
 
@@ -69,8 +78,8 @@ async function fakeUpstream(t) {
     res.writeHead(404, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ error: 'not found' }));
   });
-  const port = await listen(server);
-  t.after(() => close(server));
+  const port = await listenNode(server);
+  t.after(() => closeNode(server));
   return { server, port, seen, baseUrl: `http://127.0.0.1:${port}` };
 }
 
@@ -296,4 +305,41 @@ test('model test endpoint calls the selected model with its reasoning level', as
   assert.equal(body.model, 'gpt-5.2');
   assert.equal(body.reasoning.effort, 'medium');
   assert.equal(body.stream, false);
+});
+
+test('responses gateway forwards streaming SSE responses', async (t) => {
+  const upstream = http.createServer(async (req, res) => {
+    for await (const chunk of req) void chunk;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'x-upstream': 'streamed',
+    });
+    res.write('data: first\n\n');
+    setTimeout(() => res.end('data: [DONE]\n\n'), 10);
+  });
+  const upstreamPort = await listenNode(upstream);
+  t.after(() => closeNode(upstream));
+
+  const hub = await makeHub(t);
+  await jsonFetch(`${hub.baseUrl}/api/providers`, {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Stream Cloud',
+      baseUrl: `http://127.0.0.1:${upstreamPort}/v1`,
+      apiKey: 'sk-stream',
+      models: ['gpt-5.2'],
+      enabled: true,
+    }),
+  });
+
+  const response = await fetch(`${hub.baseUrl}/v1/responses`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'ccs-stream-cloud/gpt-5.2', input: 'stream', stream: true }),
+  });
+
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type'), /text\/event-stream/);
+  assert.equal(response.headers.get('x-upstream'), 'streamed');
+  assert.equal(await response.text(), 'data: first\n\ndata: [DONE]\n\n');
 });
