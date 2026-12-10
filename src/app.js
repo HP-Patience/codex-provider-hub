@@ -20,6 +20,8 @@ const app = {
   currentId: null,
   isNew: false,
   formModels: [],
+  fetchedModels: [],
+  selectedFetchedModels: new Set(),
   formTestResults: new Map(),
   modelTestResults: new Map(),
   toastTimer: null,
@@ -58,6 +60,14 @@ const dom = {
   configPath: el('configPath'),
   catalogPath: el('catalogPath'),
   copyConfigBtn: el('copyConfigBtn'),
+  modelPickerDialog: el('modelPickerDialog'),
+  modelPickerDescription: el('modelPickerDescription'),
+  modelPickerSearch: el('modelPickerSearch'),
+  modelPickerSelectedCount: el('modelPickerSelectedCount'),
+  modelPickerList: el('modelPickerList'),
+  confirmModelPickerBtn: el('confirmModelPickerBtn'),
+  closeModelPickerBtn: el('closeModelPickerBtn'),
+  cancelModelPickerBtn: el('cancelModelPickerBtn'),
   toast: el('toast'),
 };
 
@@ -497,6 +507,59 @@ function addModel(name = '') {
   rows[rows.length - 1]?.querySelector('[data-model-field="name"]')?.focus();
 }
 
+function updateModelPickerSelection() {
+  const count = app.selectedFetchedModels.size;
+  dom.modelPickerSelectedCount.textContent = `已选择 ${count} 个`;
+  dom.confirmModelPickerBtn.disabled = count === 0;
+  dom.confirmModelPickerBtn.textContent = count ? `添加所选模型 (${count})` : '添加所选模型';
+}
+
+function renderModelPicker() {
+  const existing = new Set(app.formModels.map((model) => model.name).filter(Boolean));
+  dom.modelPickerDescription.textContent = `从上游读取到 ${app.fetchedModels.length} 个模型，请选择需要加入配置的模型。`;
+  dom.modelPickerList.innerHTML = app.fetchedModels.map((name) => {
+    const isExisting = existing.has(name);
+    return `
+      <label class="model-picker-option ${isExisting ? 'is-existing' : ''}" data-picker-model-name="${escapeHtml(name)}">
+        <input type="checkbox" data-fetched-model="${escapeHtml(name)}" ${isExisting ? 'checked disabled' : ''}>
+        <code>${escapeHtml(name)}</code>
+        <span class="picker-status">${isExisting ? '已配置' : '选择'}</span>
+      </label>`;
+  }).join('') || '<div class="model-picker-empty">没有可选择的模型</div>';
+  filterModelPicker();
+  updateModelPickerSelection();
+}
+
+function filterModelPicker() {
+  const query = dom.modelPickerSearch.value.trim().toLowerCase();
+  for (const option of dom.modelPickerList.querySelectorAll('[data-picker-model-name]')) {
+    option.hidden = query && !option.dataset.pickerModelName.toLowerCase().includes(query);
+  }
+}
+
+function openModelPicker(models) {
+  app.fetchedModels = [...new Set(models)];
+  app.selectedFetchedModels.clear();
+  dom.modelPickerSearch.value = '';
+  renderModelPicker();
+  if (!dom.modelPickerDialog.open) dom.modelPickerDialog.showModal();
+  dom.modelPickerSearch.focus();
+}
+
+function closeModelPicker() {
+  if (dom.modelPickerDialog.open) dom.modelPickerDialog.close();
+}
+
+function addSelectedFetchedModels() {
+  const existing = new Set(app.formModels.map((model) => model.name).filter(Boolean));
+  const additions = app.fetchedModels.filter((name) => app.selectedFetchedModels.has(name) && !existing.has(name));
+  if (!additions.length) return;
+  app.formModels.push(...additions.map((name) => blankModel(name)));
+  closeModelPicker();
+  renderModelConfigList();
+  showToast(`已加入 ${additions.length} 个模型`);
+}
+
 async function handleFetchModels() {
   const baseUrl = dom.providerBaseUrl.value.trim();
   if (!baseUrl) {
@@ -517,10 +580,8 @@ async function handleFetchModels() {
       showToast('上游没有返回模型', 'error');
       return;
     }
-    const existing = new Map(app.formModels.map((model) => [model.name, model]));
-    app.formModels = result.models.map((name) => existing.get(name) || blankModel(name));
-    renderModelConfigList();
-    showToast(`已读取 ${result.models.length} 个模型`);
+    openModelPicker(result.models);
+    showToast(`已读取 ${result.models.length} 个模型，请选择后加入`);
   } catch (error) {
     showToast(error.message, 'error');
   } finally {
@@ -528,7 +589,6 @@ async function handleFetchModels() {
     dom.fetchModelsBtn.textContent = original;
   }
 }
-
 async function handleSave(event) {
   event.preventDefault();
   const name = dom.providerName.value.trim();
@@ -707,6 +767,22 @@ function bindEvents() {
     const button = event.target.closest('[data-set-default]');
     if (button) saveDefaultModel(button.dataset.setDefault);
   });
+  dom.modelPickerSearch.addEventListener('input', filterModelPicker);
+  dom.modelPickerList.addEventListener('change', (event) => {
+    const checkbox = event.target.closest('[data-fetched-model]');
+    if (!checkbox || checkbox.disabled) return;
+    if (checkbox.checked) app.selectedFetchedModels.add(checkbox.dataset.fetchedModel);
+    else app.selectedFetchedModels.delete(checkbox.dataset.fetchedModel);
+    const status = checkbox.closest('.model-picker-option')?.querySelector('.picker-status');
+    if (status) status.textContent = checkbox.checked ? '已选择' : '选择';
+    updateModelPickerSelection();
+  });
+  dom.confirmModelPickerBtn.addEventListener('click', addSelectedFetchedModels);
+  dom.closeModelPickerBtn.addEventListener('click', closeModelPicker);
+  dom.cancelModelPickerBtn.addEventListener('click', closeModelPicker);
+  dom.modelPickerDialog.addEventListener('click', (event) => {
+    if (event.target === dom.modelPickerDialog) closeModelPicker();
+  });
   document.addEventListener('keydown', (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's' && !dom.providerForm.hidden) {
       event.preventDefault();
@@ -726,7 +802,3 @@ async function init() {
 }
 
 document.addEventListener('DOMContentLoaded', init);
-
-
-
-

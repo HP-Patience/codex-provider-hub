@@ -156,9 +156,28 @@
     </main>
   </div>
 
+  <dialog class="model-picker-dialog" id="modelPickerDialog">
+    <div class="model-picker-content">
+      <div class="model-picker-header">
+        <div>
+          <h2>选择要添加的模型</h2>
+          <p id="modelPickerDescription">从上游读取模型后，在这里选择需要加入的模型。</p>
+        </div>
+        <button class="model-picker-close" id="closeModelPickerBtn" type="button" aria-label="关闭模型选择器">×</button>
+      </div>
+      <div class="model-picker-toolbar">
+        <input id="modelPickerSearch" type="search" autocomplete="off" placeholder="搜索模型名称">
+        <span id="modelPickerSelectedCount">已选择 0 个</span>
+      </div>
+      <div class="model-picker-list" id="modelPickerList"></div>
+      <div class="model-picker-footer">
+        <button class="btn btn-secondary" id="cancelModelPickerBtn" type="button">取消</button>
+        <button class="btn btn-primary" id="confirmModelPickerBtn" type="button" disabled>添加所选模型</button>
+      </div>
+    </div>
+  </dialog>
+
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="/src/app.js"></script>
 </body>
 </html>
-
-
