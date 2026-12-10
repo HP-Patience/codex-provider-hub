@@ -13,7 +13,7 @@
   <a href="https://github.com/HP-Patience/codex-provider-hub/issues"><img src="https://img.shields.io/github/issues/HP-Patience/codex-provider-hub?style=flat-square" alt="Open issues"></a>
   <a href="https://github.com/HP-Patience/codex-provider-hub/commits/main"><img src="https://img.shields.io/github/last-commit/HP-Patience/codex-provider-hub?style=flat-square" alt="Last commit"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/github/license/HP-Patience/codex-provider-hub?style=flat-square" alt="MIT license"></a>
-  <a href="https://fastify.dev/"><img src="https://img.shields.io/badge/Fastify_5_%2B_Node_%E2%89%A5_20-0f766e?style=flat-square&logo=fastify&logoColor=white" alt="Fastify 5 and Node.js 20 or newer"></a>
+  <a href="https://fastify.dev/"><img src="https://img.shields.io/badge/Fastify_5_%2B_Node_%E2%89%A5_22-0f766e?style=flat-square&logo=fastify&logoColor=white" alt="Fastify 5 and Node.js 22 or newer"></a>
 </p>
 
 ## 它解决什么问题
@@ -44,7 +44,7 @@
 
 ## 快速开始
 
-要求 Node.js 20 或更高版本，后端使用 Fastify 5。
+要求 Node.js 22 或更高版本，后端使用 Fastify 5。
 
 ```powershell
 git clone https://github.com/HP-Patience/codex-provider-hub.git
@@ -177,11 +177,12 @@ npm run dev
 Vite 在 `5173` 端口提供页面和热重载，并把 `/api`、`/v1` 请求代理到 `8787` 的本地网关。
 
 ```powershell
-npm run build
 npm test
+npm run test:coverage
+npm run check
 ```
 
-测试覆盖供应商 CRUD、明文持久化、模型目录、默认模型、配置写入、工作流路由和模型测试。
+测试覆盖供应商 CRUD、明文持久化、模型目录、默认模型、配置写入、工作流路由、代理鉴权、错误处理和 SSE 流式转发。测试策略、风险分级和覆盖率门槛见 [docs/TESTING.md](./docs/TESTING.md)。
 
 ## License
 

@@ -9,3 +9,4 @@ Thumbs.db
 docs/superpowers/
 
 dist/
+coverage.lcov

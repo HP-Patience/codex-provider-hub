@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { createHubServer } = require('../server');
+const { createHubServer, parseModelResponse } = require('../server');
 
 async function listen(server) {
   await server.listen({ port: 0, host: '127.0.0.1' });
@@ -81,6 +81,22 @@ async function fakeUpstream(t) {
   const port = await listenNode(server);
   t.after(() => closeNode(server));
   return { server, port, seen, baseUrl: `http://127.0.0.1:${port}` };
+}
+
+async function addProvider(hub, overrides = {}) {
+  const result = await jsonFetch(`${hub.baseUrl}/api/providers`, {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Acme Cloud',
+      baseUrl: 'https://api.acme.test/v1',
+      apiKey: 'sk-test',
+      models: ['gpt-5.2'],
+      enabled: true,
+      ...overrides,
+    }),
+  });
+  assert.equal(result.response.status, 201);
+  return result.body;
 }
 
 test('provider CRUD persists plaintext data and publishes aggregated models', async (t) => {
@@ -342,4 +358,346 @@ test('responses gateway forwards streaming SSE responses', async (t) => {
   assert.match(response.headers.get('content-type'), /text\/event-stream/);
   assert.equal(response.headers.get('x-upstream'), 'streamed');
   assert.equal(await response.text(), 'data: first\n\ndata: [DONE]\n\n');
+});
+
+test('parseModelResponse accepts common upstream model payload shapes', () => {
+  assert.deepEqual(parseModelResponse(['gpt-5.2', 'gpt-5.2', { id: 'deepseek/v4' }]), [
+    'gpt-5.2',
+    'deepseek/v4',
+  ]);
+  assert.deepEqual(parseModelResponse({ models: [{ name: 'qwen3-coder' }] }), ['qwen3-coder']);
+  assert.deepEqual(parseModelResponse({ data: [{ model: 'claude-test' }] }), ['claude-test']);
+  assert.deepEqual(parseModelResponse({ unexpected: true }), []);
+});
+
+test('provider update preserves identity and reports missing resources', async (t) => {
+  const hub = await makeHub(t);
+  const created = await addProvider(hub);
+
+  const updated = await jsonFetch(`${hub.baseUrl}/api/providers/${created.id}`, {
+    method: 'PUT',
+    body: JSON.stringify({
+      name: 'Acme Updated',
+      baseUrl: 'https://new.acme.test/v1',
+      models: [{ name: 'gpt-5.3', contextWindow: 300000 }],
+      enabled: false,
+    }),
+  });
+
+  assert.equal(updated.response.status, 200);
+  assert.equal(updated.body.id, created.id);
+  assert.equal(updated.body.key, created.key);
+  assert.equal(updated.body.name, 'Acme Updated');
+  assert.equal(updated.body.apiKey, 'sk-test');
+  assert.equal(updated.body.enabled, false);
+  assert.equal(updated.body.models[0].name, 'gpt-5.3');
+
+  const state = await jsonFetch(`${hub.baseUrl}/api/state`);
+  assert.equal(state.body.providers[0].name, 'Acme Updated');
+  assert.equal(state.body.aggregatedModels.length, 0);
+
+  const missingUpdate = await jsonFetch(`${hub.baseUrl}/api/providers/missing`, {
+    method: 'PUT',
+    body: JSON.stringify({ name: 'Missing' }),
+  });
+  const missingDelete = await jsonFetch(`${hub.baseUrl}/api/providers/missing`, { method: 'DELETE' });
+  assert.equal(missingUpdate.response.status, 404);
+  assert.equal(missingDelete.response.status, 404);
+});
+
+test('OpenAI model list and detail endpoints expose aggregated metadata', async (t) => {
+  const hub = await makeHub(t);
+  await addProvider(hub, {
+    models: [{
+      name: 'gpt-5.2',
+      contextWindow: 400000,
+      reasoningLevels: ['medium', 'high'],
+      defaultReasoningLevel: 'high',
+    }],
+  });
+
+  const list = await jsonFetch(`${hub.baseUrl}/v1/models`);
+  assert.equal(list.response.status, 200);
+  assert.equal(list.body.object, 'list');
+  assert.equal(list.body.data.length, 1);
+  assert.equal(list.body.data[0].id, 'ccs-acme-cloud/gpt-5.2');
+  assert.equal(list.body.data[0].context_window, 400000);
+  assert.deepEqual(list.body.data[0].reasoning_levels, ['medium', 'high']);
+  assert.equal(list.body.data[0].default_reasoning_level, 'high');
+
+  const detail = await jsonFetch(`${hub.baseUrl}/v1/models/${list.body.data[0].id}`);
+  assert.equal(detail.response.status, 200);
+  assert.equal(detail.body.id, 'ccs-acme-cloud/gpt-5.2');
+  assert.equal(detail.body.owned_by, 'Acme Cloud');
+
+  const missing = await jsonFetch(`${hub.baseUrl}/v1/models/ccs-missing/model`);
+  assert.equal(missing.response.status, 404);
+  assert.equal(missing.body.error.message, '模型不存在');
+});
+
+test('invalid JSON and unknown routes return the documented API errors', async (t) => {
+  const hub = await makeHub(t);
+  const malformed = await fetch(`${hub.baseUrl}/api/providers`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{"name":',
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json()).error.message, '请求体不是有效 JSON');
+
+  const apiMissing = await jsonFetch(`${hub.baseUrl}/api/not-found`);
+  assert.equal(apiMissing.response.status, 404);
+  assert.equal(apiMissing.body.error.message, '接口不存在');
+
+  const pageMissing = await jsonFetch(`${hub.baseUrl}/not-found`);
+  assert.equal(pageMissing.response.status, 404);
+  assert.equal(pageMissing.body.error.message, '页面文件不存在');
+});
+
+test('fetch-models reports upstream status and non-JSON failures', async (t) => {
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/bad/v1/models') {
+      res.writeHead(503, { 'content-type': 'text/plain' });
+      res.end('upstream down');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('not json');
+  });
+  const port = await listenNode(upstream);
+  t.after(() => closeNode(upstream));
+
+  const hub = await makeHub(t);
+  const badStatus = await jsonFetch(`${hub.baseUrl}/api/fetch-models`, {
+    method: 'POST',
+    body: JSON.stringify({ baseUrl: `http://127.0.0.1:${port}/bad/v1`, apiKey: '' }),
+  });
+  assert.equal(badStatus.response.status, 500);
+  assert.equal(badStatus.body.error.message, '上游返回 HTTP 503: upstream down');
+
+  const badJson = await jsonFetch(`${hub.baseUrl}/api/fetch-models`, {
+    method: 'POST',
+    body: JSON.stringify({ baseUrl: `http://127.0.0.1:${port}/text/v1`, apiKey: '' }),
+  });
+  assert.equal(badJson.response.status, 500);
+  assert.equal(badJson.body.error.message, '上游 /models 返回的不是 JSON');
+});
+
+test('model test endpoint reports upstream and connection failures', async (t) => {
+  const upstream = http.createServer((req, res) => {
+    res.setHeader('x-request-id', 'req_bad_auth');
+    res.writeHead(401, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'invalid key' } }));
+  });
+  const upstreamPort = await listenNode(upstream);
+  t.after(() => closeNode(upstream));
+
+  const hub = await makeHub(t);
+  const rejected = await jsonFetch(`${hub.baseUrl}/api/test-model`, {
+    method: 'POST',
+    body: JSON.stringify({
+      baseUrl: `http://127.0.0.1:${upstreamPort}/v1`,
+      apiKey: 'sk-bad',
+      modelConfig: { name: 'gpt-5.2', defaultReasoningLevel: 'medium' },
+    }),
+  });
+  assert.equal(rejected.response.status, 200);
+  assert.equal(rejected.body.ok, false);
+  assert.equal(rejected.body.status, 401);
+  assert.equal(rejected.body.requestId, 'req_bad_auth');
+  assert.equal(rejected.body.error, 'invalid key');
+
+  const closed = http.createServer();
+  const closedPort = await listenNode(closed);
+  await closeNode(closed);
+  const unreachable = await jsonFetch(`${hub.baseUrl}/api/test-model`, {
+    method: 'POST',
+    body: JSON.stringify({
+      baseUrl: `http://127.0.0.1:${closedPort}/v1`,
+      apiKey: 'sk-test',
+      modelConfig: { name: 'gpt-5.2' },
+    }),
+  });
+  assert.equal(unreachable.response.status, 200);
+  assert.equal(unreachable.body.ok, false);
+  assert.equal(unreachable.body.status, 0);
+  assert.ok(unreachable.body.error);
+});
+
+test('compact and chat routes proxy with provider auth and report connection errors', async (t) => {
+  const seen = [];
+  const upstream = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    seen.push({ url: req.url, headers: req.headers, payload });
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ url: req.url, model: payload.model }));
+  });
+  const upstreamPort = await listenNode(upstream);
+  t.after(() => closeNode(upstream));
+
+  const hub = await makeHub(t);
+  await addProvider(hub, {
+    baseUrl: `http://127.0.0.1:${upstreamPort}/v1`,
+    apiKey: 'sk-provider',
+  });
+
+  for (const endpoint of ['compact', 'chat']) {
+    const path = endpoint === 'compact' ? '/v1/responses/compact' : '/v1/chat/completions';
+    const response = await jsonFetch(`${hub.baseUrl}${path}`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer sk-client' },
+      body: JSON.stringify({ model: 'ccs-acme-cloud/gpt-5.2', input: endpoint }),
+    });
+    assert.equal(response.response.status, 200);
+    assert.equal(response.body.url, path);
+  }
+
+  assert.equal(seen[0].headers.authorization, 'Bearer sk-provider');
+  assert.equal(seen[1].headers.authorization, 'Bearer sk-provider');
+  assert.equal(seen[0].payload.model, 'gpt-5.2');
+  assert.equal(seen[1].payload.model, 'gpt-5.2');
+
+  const closed = http.createServer();
+  const closedPort = await listenNode(closed);
+  await closeNode(closed);
+  await addProvider(hub, {
+    name: 'Dead Cloud',
+    baseUrl: `http://127.0.0.1:${closedPort}/v1`,
+    models: ['dead-model'],
+  });
+
+  const failed = await jsonFetch(`${hub.baseUrl}/v1/responses`, {
+    method: 'POST',
+    body: JSON.stringify({ model: 'ccs-dead-cloud/dead-model', input: 'hello' }),
+  });
+  assert.equal(failed.response.status, 502);
+  assert.match(failed.body.error.message, /上游连接失败/);
+});
+
+test('static assets are served with no-cache and missing pages stay JSON', async (t) => {
+  const publicDir = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-hub-public-'));
+  fs.mkdirSync(path.join(publicDir, 'assets'));
+  fs.writeFileSync(path.join(publicDir, 'index.html'), '<!doctype html><title>Provider Hub Test</title>');
+  fs.writeFileSync(path.join(publicDir, 'assets', 'app.js'), 'console.log("ok");');
+  t.after(() => fs.rmSync(publicDir, { recursive: true, force: true }));
+
+  const hub = await makeHub(t, { publicDir });
+  const page = await fetch(`${hub.baseUrl}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type'), /text\/html/);
+  assert.equal(page.headers.get('cache-control'), 'no-cache');
+  assert.match(await page.text(), /Provider Hub Test/);
+
+  const asset = await fetch(`${hub.baseUrl}/assets/app.js`);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('content-type'), /javascript/);
+  assert.equal(asset.headers.get('cache-control'), 'no-cache');
+  assert.match(await asset.text(), /console\.log/);
+
+  const missing = await jsonFetch(`${hub.baseUrl}/missing.txt`);
+  assert.equal(missing.response.status, 404);
+  assert.equal(missing.body.error.message, '页面文件不存在');
+});
+
+test('missing production build returns a clear page error and rejects invalid settings', async (t) => {
+  const publicDir = path.join(os.tmpdir(), `provider-hub-missing-public-${process.pid}-${Date.now()}`);
+  const hub = await makeHub(t, { publicDir });
+  const page = await jsonFetch(`${hub.baseUrl}/`);
+  assert.equal(page.response.status, 404);
+  assert.equal(page.body.error.message, '页面文件不存在');
+
+  await addProvider(hub);
+  const invalidDefault = await jsonFetch(`${hub.baseUrl}/api/settings`, {
+    method: 'PUT',
+    body: JSON.stringify({ defaultModel: 'ccs-missing/model' }),
+  });
+  assert.equal(invalidDefault.response.status, 400);
+  assert.equal(invalidDefault.body.error.message, '默认模型不存在或未启用');
+});
+
+test('health reports the gateway and malformed aggregated IDs are rejected', async (t) => {
+  const hub = await makeHub(t);
+  const health = await jsonFetch(`${hub.baseUrl}/health`);
+  assert.equal(health.response.status, 200);
+  assert.equal(health.body.ok, true);
+  assert.equal(health.body.gateway, `${hub.baseUrl}/v1`);
+
+  const invalid = await jsonFetch(`${hub.baseUrl}/v1/responses`, {
+    method: 'POST',
+    body: JSON.stringify({ model: 'gpt-5.2', input: 'hello' }),
+  });
+  assert.equal(invalid.response.status, 400);
+  assert.match(invalid.body.error.message, /ccs-供应商\/模型/);
+
+  const missingModelTest = await jsonFetch(`${hub.baseUrl}/api/test-model`, {
+    method: 'POST',
+    body: JSON.stringify({ providerId: 'missing', model: 'missing' }),
+  });
+  assert.equal(missingModelTest.response.status, 400);
+  assert.equal(missingModelTest.body.error.message, '找不到要测试的模型');
+});
+
+test('model tests extract alternate text formats and tolerate non-JSON errors', async (t) => {
+  const upstream = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    if (payload.model === 'output-array') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ output: [{ content: [{ text: 'A' }, { output_text: 'B' }] }] }));
+      return;
+    }
+    if (payload.model === 'choices-array') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: [{ text: 'C' }, { text: 'D' }] } }] }));
+      return;
+    }
+    res.writeHead(502, { 'content-type': 'text/plain' });
+    res.end('bad gateway');
+  });
+  const port = await listenNode(upstream);
+  t.after(() => closeNode(upstream));
+
+  const hub = await makeHub(t);
+  const baseUrl = `http://127.0.0.1:${port}/v1`;
+  const outputArray = await jsonFetch(`${hub.baseUrl}/api/test-model`, {
+    method: 'POST',
+    body: JSON.stringify({ baseUrl, modelConfig: { name: 'output-array' } }),
+  });
+  assert.equal(outputArray.body.ok, true);
+  assert.equal(outputArray.body.text, 'A\nB');
+
+  const choicesArray = await jsonFetch(`${hub.baseUrl}/api/test-model`, {
+    method: 'POST',
+    body: JSON.stringify({ baseUrl, modelConfig: { name: 'choices-array' } }),
+  });
+  assert.equal(choicesArray.body.ok, true);
+  assert.equal(choicesArray.body.text, 'C\nD');
+
+  const nonJsonFailure = await jsonFetch(`${hub.baseUrl}/api/test-model`, {
+    method: 'POST',
+    body: JSON.stringify({ baseUrl, modelConfig: { name: 'bad-json' } }),
+  });
+  assert.equal(nonJsonFailure.body.ok, false);
+  assert.equal(nonJsonFailure.body.status, 502);
+  assert.equal(nonJsonFailure.body.error, 'bad gateway');
+});
+
+test('PUBLIC_BASE_URL controls the published gateway URL', async (t) => {
+  const original = process.env.PUBLIC_BASE_URL;
+  t.after(() => {
+    if (original === undefined) delete process.env.PUBLIC_BASE_URL;
+    else process.env.PUBLIC_BASE_URL = original;
+  });
+
+  const hub = await makeHub(t);
+  process.env.PUBLIC_BASE_URL = 'https://gateway.example/custom/v1';
+  let state = await jsonFetch(`${hub.baseUrl}/api/state`);
+  assert.equal(state.body.gateway.url, 'https://gateway.example/custom/v1');
+
+  process.env.PUBLIC_BASE_URL = 'https://gateway.example/custom';
+  state = await jsonFetch(`${hub.baseUrl}/api/state`);
+  assert.equal(state.body.gateway.url, 'https://gateway.example/custom/v1');
 });

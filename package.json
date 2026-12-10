@@ -10,10 +10,13 @@
     "start": "npm run build && node server.js",
     "serve": "node server.js",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test",
+    "test:watch": "node --test --watch",
+    "test:coverage": "node --test --experimental-test-coverage --test-coverage-include=\"lib/**/*.js\" --test-coverage-include=\"server.js\" --test-coverage-lines=90 --test-coverage-branches=75 --test-coverage-functions=85 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage.lcov",
+    "check": "npm run test:coverage && npm run build"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "devDependencies": {
     "vite": "^6.4.1"

@@ -46,6 +46,7 @@ const providers = [
 test('normalizeBaseUrl preserves custom prefixes and strips trailing slashes', () => {
   assert.equal(normalizeBaseUrl(' https://api.acme.test/v1/// '), 'https://api.acme.test/v1');
   assert.throws(() => normalizeBaseUrl('api.acme.test/v1'), /http/);
+  assert.throws(() => normalizeBaseUrl('http://[invalid'), /格式无效/);
 });
 
 test('endpointUrl appends /v1 only for origin-only URLs', () => {
@@ -57,6 +58,9 @@ test('endpointUrl appends /v1 only for origin-only URLs', () => {
 test('createProviderKey produces stable unique URL-safe key candidates', () => {
   assert.equal(createProviderKey('Acme Cloud / 主线路', new Set()), 'acme-cloud');
   assert.equal(createProviderKey('Acme Cloud', new Set(['acme-cloud'])), 'acme-cloud-2');
+  const unicodeKey = createProviderKey('中文供应商', new Set());
+  assert.match(unicodeKey, /^provider-[a-z0-9]+$/);
+  assert.equal(createProviderKey('中文供应商', new Set()), unicodeKey);
 });
 
 test('model IDs round-trip provider key and upstream model', () => {
