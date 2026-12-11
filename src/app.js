@@ -59,6 +59,9 @@ const dom = {
   configSnippet: el('configSnippet'),
   configPath: el('configPath'),
   catalogPath: el('catalogPath'),
+  sessionDbPath: el('sessionDbPath'),
+  repairSessionsBtn: el('repairSessionsBtn'),
+  sessionRepairResult: el('sessionRepairResult'),
   copyConfigBtn: el('copyConfigBtn'),
   modelPickerDialog: el('modelPickerDialog'),
   modelPickerDescription: el('modelPickerDescription'),
@@ -421,6 +424,13 @@ function renderConfig() {
   dom.configSnippet.textContent = snippet;
   dom.configPath.textContent = codex?.configPath || '未知';
   dom.catalogPath.textContent = codex?.catalogPath || '未知';
+  dom.sessionDbPath.textContent = codex?.sessions?.databasePath || '未找到';
+  dom.repairSessionsBtn.disabled = !codex?.sessions?.databasePath || !app.data?.aggregatedModels?.length;
+  dom.repairSessionsBtn.title = !codex?.sessions?.databasePath
+    ? '没有找到 Codex 会话数据库'
+    : !app.data?.aggregatedModels?.length
+      ? '请先添加可用模型'
+      : '扫描 custom 会话并迁移到 Provider Hub';
   dom.copyConfigBtn.disabled = !snippet;
 }
 
@@ -650,6 +660,63 @@ async function handleDelete() {
   }
 }
 
+function renderSessionRepairResult(result, errorMessage = '') {
+  dom.sessionRepairResult.hidden = false;
+  dom.sessionRepairResult.classList.toggle('is-error', Boolean(errorMessage));
+  if (errorMessage) {
+    dom.sessionRepairResult.textContent = errorMessage;
+    return;
+  }
+
+  const lines = [];
+  if (result.skipped) {
+    lines.push(`未迁移旧会话：${result.reason || '未找到会话数据库'}`);
+  } else if (result.repaired > 0) {
+    lines.push(`已检查 ${result.totalThreads} 个会话，修复 ${result.repaired} 个。`);
+  } else if (result.repairable > 0) {
+    lines.push(`发现 ${result.repairable} 个待修复会话，但本次没有全部完成。`);
+  } else {
+    lines.push(`已检查 ${result.totalThreads} 个会话，没有需要修复的项目。`);
+  }
+  if (result.dbRepaired > 0) lines.push(`数据库会话：${result.dbRepaired} 个`);
+  if (result.rolloutFilesRepaired > 0) lines.push(`会话 rollout：${result.rolloutFilesRepaired} 个文件`);
+  if (result.rolloutFilesActive > 0) lines.push(`正在写入：${result.rolloutFilesActive} 个文件，请关闭 Codex 后再修复一次。`);
+  if (result.rolloutFilesFailed > 0) lines.push(`失败：${result.rolloutFilesFailed} 个 rollout 文件`);
+  const skipped = Number(result.skippedAmbiguous || 0) + Number(result.skippedUnsupported || 0);
+  if (skipped > 0) lines.push(`跳过 ${skipped} 个无法唯一匹配的会话。`);
+  if (result.backupPath) lines.push(`数据库备份：${result.backupPath}`);
+  if (result.rolloutBackupDir) lines.push(`rollout 备份：${result.rolloutBackupDir}`);
+  if (Array.isArray(result.samples) && result.samples.length) {
+    const examples = result.samples.slice(0, 3).map((item) => item.model).join('、');
+    lines.push(`跳过示例：${examples}`);
+  }
+  dom.sessionRepairResult.textContent = lines.join('\n');
+}
+
+async function handleRepairSessions() {
+  if (!app.data?.aggregatedModels?.length) {
+    showToast('请先添加可用模型', 'error');
+    return;
+  }
+
+  const original = dom.repairSessionsBtn.textContent;
+  dom.repairSessionsBtn.disabled = true;
+  dom.repairSessionsBtn.textContent = '处理中…';
+  try {
+    const result = await api('/api/codex/sessions/repair', { method: 'POST', body: '{}' });
+    renderSessionRepairResult(result);
+    showToast(result.repaired > 0
+      ? `已修复 ${result.repaired} 个旧会话`
+      : '没有需要修复的旧会话');
+  } catch (error) {
+    renderSessionRepairResult(null, error.message);
+    showToast(error.message, 'error');
+  } finally {
+    dom.repairSessionsBtn.textContent = original;
+    renderConfig();
+  }
+}
+
 async function handleApplyCodex() {
   if (!app.data?.aggregatedModels?.length) {
     showToast('至少添加一个模型后才能写入配置', 'error');
@@ -657,12 +724,17 @@ async function handleApplyCodex() {
   }
   const original = dom.applyCodexBtn.textContent;
   dom.applyCodexBtn.disabled = true;
-  dom.applyCodexBtn.textContent = '正在写入…';
+  dom.applyCodexBtn.textContent = '正在修复并写入…';
   try {
     const result = await api('/api/codex/apply', { method: 'POST', body: '{}' });
     await refreshState(app.currentId);
-    const status = result.backupPath ? '配置已更新，原配置已备份' : '配置已写入';
-    showToast(`${status}。请完全退出并重开 Codex，再新建会话。`);
+    if (result.sessionRepair) renderSessionRepairResult(result.sessionRepair);
+    const repaired = result.sessionRepair?.repaired || 0;
+    const status = repaired > 0 ? `已修复 ${repaired} 个旧会话，配置已写入` : '配置已写入';
+    const attention = (result.sessionRepair?.rolloutFilesActive || result.sessionRepair?.rolloutFilesFailed)
+      ? ' 部分会话文件仍在使用中，请先完全退出 Codex，再点一次写入修复。'
+      : '';
+    showToast(`${status}。请完全退出并重新打开 Codex。${attention}`, attention ? 'error' : 'success');
   } catch (error) {
     showToast(error.message, 'error');
   } finally {
@@ -756,6 +828,7 @@ function bindEvents() {
   dom.fetchModelsBtn.addEventListener('click', handleFetchModels);
   dom.deleteProviderBtn.addEventListener('click', handleDelete);
   dom.applyCodexBtn.addEventListener('click', handleApplyCodex);
+  dom.repairSessionsBtn.addEventListener('click', handleRepairSessions);
   dom.copyGatewayBtn.addEventListener('click', () => copyText(app.data?.gateway?.url));
   dom.copyConfigBtn.addEventListener('click', () => copyText(app.data?.codex?.snippet));
   dom.defaultModelSelect.addEventListener('change', () => saveDefaultModel(dom.defaultModelSelect.value));

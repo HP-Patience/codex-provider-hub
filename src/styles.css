@@ -811,6 +811,61 @@ select:focus {
   overflow: hidden;
 }
 
+.config-panel > p {
+  margin: 0 20px 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.session-repair-box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  margin: 0 16px 14px;
+  padding: 14px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.session-repair-copy strong,
+.session-repair-copy span {
+  display: block;
+}
+
+.session-repair-copy strong {
+  font-size: 13px;
+}
+
+.session-repair-copy span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.session-repair-box .btn {
+  white-space: nowrap;
+}
+
+.session-repair-result {
+  grid-column: 1 / -1;
+  padding: 9px 11px;
+  color: #12654c;
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  background: #e9f7f1;
+  border-radius: 9px;
+}
+
+.session-repair-result.is-error {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .config-code {
   flex: 1;
   min-height: 310px;
@@ -962,6 +1017,14 @@ select:focus {
 
   .default-model-box {
     grid-template-columns: 1fr;
+  }
+
+  .session-repair-box {
+    grid-template-columns: 1fr;
+  }
+
+  .session-repair-box .btn {
+    justify-self: start;
   }
 
   .model-list-row {

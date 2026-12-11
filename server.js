@@ -17,6 +17,7 @@ const {
   normalizeModelConfig,
 } = require('./lib/core');
 const { createStore, writeJsonAtomic } = require('./lib/store');
+const { findCodexStateDatabase, scanCodexSessions, repairCodexSessions } = require('./lib/codex-sessions');
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
 const DEFAULT_PORT = 8787;
@@ -259,6 +260,14 @@ function createHubServer(options = {}) {
     return `http://127.0.0.1:${port}/v1`;
   }
 
+  function codexSessionDatabasePath() {
+    try {
+      return findCodexStateDatabase(codexHome);
+    } catch {
+      return '';
+    }
+  }
+
   function statePayload() {
     const { providers, settings, aggregatedModels } = readState();
     const firstModel = aggregatedModels[0]?.id || '';
@@ -275,6 +284,9 @@ function createHubServer(options = {}) {
         catalogPath,
         firstModel,
         modelCount: aggregatedModels.length,
+        sessions: {
+          databasePath: codexSessionDatabasePath(),
+        },
         snippet: buildCodexSnippet({
           gatewayUrl: gatewayUrl(),
           catalogPath,
@@ -362,6 +374,15 @@ function createHubServer(options = {}) {
   function applyCodexConfig() {
     const { providers, aggregatedModels } = readState();
     if (!aggregatedModels.length) throw new Error('至少添加一个供应商和模型后才能应用配置');
+
+    let sessionRepair = null;
+    try {
+      sessionRepair = repairCodexSessions({ codexHome, models: aggregatedModels });
+    } catch (error) {
+      if (error.statusCode !== 404) throw error;
+      sessionRepair = { skipped: true, reason: error.message, repaired: 0, repairable: 0 };
+    }
+
     writeCatalog(providers);
     const existing = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : '';
     let backupPath = '';
@@ -379,7 +400,7 @@ function createHubServer(options = {}) {
     const temporary = `${configPath}.tmp-${process.pid}-${Date.now()}`;
     fs.writeFileSync(temporary, output, 'utf8');
     fs.renameSync(temporary, configPath);
-    return { configPath, backupPath, snippet: buildCodexSnippet({
+    return { configPath, backupPath, sessionRepair, snippet: buildCodexSnippet({
       gatewayUrl: gatewayUrl(),
       catalogPath,
       firstModel: aggregatedModels[0].id,
@@ -562,6 +583,16 @@ function createHubServer(options = {}) {
   app.post('/api/codex/apply', async (request, reply) => {
     const result = applyCodexConfig();
     return sendJson(reply, 200, { ok: true, ...result });
+  });
+
+  app.post('/api/codex/sessions/scan', async (request, reply) => {
+    const { aggregatedModels } = readState();
+    return sendJson(reply, 200, scanCodexSessions({ codexHome, models: aggregatedModels }));
+  });
+
+  app.post('/api/codex/sessions/repair', async (request, reply) => {
+    const { aggregatedModels } = readState();
+    return sendJson(reply, 200, repairCodexSessions({ codexHome, models: aggregatedModels }));
   });
 
   app.get('/v1/models', async (request, reply) => {

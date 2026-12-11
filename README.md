@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>面向需要同时使用多家 OpenAI 兼容供应商的 Codex 用户。</strong><br>
-  一个本地地址聚合模型、上下文窗口、思考等级和真实模型测试，不需要数据库。
+  一个本地地址聚合模型、上下文窗口、思考等级和真实模型测试，不需要额外数据库。
 </p>
 
 <p align="center">
@@ -25,7 +25,7 @@
 - 每个模型独立配置上下文窗口和思考等级
 - 模型请求按 `ccs-供应商/模型` 自动路由到对应上游
 - 写入 Codex 配置前自动备份原文件
-- 不需要数据库，所有配置以明文文件保存在本机
+- 不引入额外数据库，所有配置以明文文件保存在本机
 
 <p align="center">
   <img src="./assets/readme/workflow.svg" width="100%" alt="Provider Hub 使用流程：添加供应商、读取模型、配置能力、测试模型、写入 Codex">
@@ -41,6 +41,7 @@
 | 真实模型测试 | 调用上游 `/responses`，显示状态、耗时、思考等级和响应摘要 |
 | 明文配置 | `data/providers.json` 保存完整配置，方便检查和迁移 |
 | 一键写入 | 修改 `~/.codex/config.toml` 前自动生成时间戳备份 |
+| 旧会话迁移 | 写入配置时自动同步 SQLite 会话和 rollout 元数据，将能唯一匹配的模型迁移到 `providerhub`，修改前自动备份 |
 
 ## 快速开始
 
@@ -75,8 +76,9 @@ npm start
 3. 为每个模型设置上下文窗口、可用思考等级和默认思考等级。
 4. 点击“测试模型”，确认模型实际可用。
 5. 在“模型选择”中指定 Codex 默认模型。
-6. 点击“写入 Codex 配置”。
-7. 彻底退出并重新打开 Codex。
+6. 点击“写入 Codex 配置”，Provider Hub 会先自动修复可迁移的旧会话。
+7. 写入完成后，彻底退出并重新打开 Codex。
+8. 如果仍有会话在运行时无法同步，关闭 Codex 后再点一次“扫描并修复”。
 
 ## Codex 配置
 
@@ -99,6 +101,23 @@ requires_openai_auth = false
 
 ```text
 ~/.codex/config.toml.providerhub-backup-<时间戳>
+```
+
+### 旧会话迁移
+
+Codex 会为每个会话单独保存 `model_provider`。只修改全局配置不会迁移旧会话，因此旧聊天可能仍把请求发到原来的 `custom` 端点。
+
+“写入 Codex 配置”会先读取 `state_*.sqlite`，再同步对应 rollout 中的 `session_meta`、`thread_settings_applied` 和 `turn_context`。也可以单独点击“扫描并修复”。只处理满足以下条件的会话：
+
+- 数据库中的 `model_provider` 是 `custom`，或数据库已是 `providerhub` 但 rollout 元数据仍是 `custom`
+- 模型 ID 与 Provider Hub 聚合模型精确匹配，或裸模型名在当前列表中唯一匹配
+- 修复后统一把数据库和 rollout 的 provider 改为 `providerhub`，必要时同时改写为 `ccs-供应商/模型`
+
+未知模型、匹配到多个供应商的模型和官方 `openai` 会话不会被修改。数据库与 rollout 修改前会分别生成备份：
+
+```text
+~/.codex/state_*.sqlite.providerhub-backup-<时间戳>.sqlite
+~/.codex/providerhub-rollout-backups/<时间戳>/
 ```
 
 ## 模型路由
@@ -142,6 +161,7 @@ src/app.js                 前端逻辑
 src/styles.css             前端样式
 lib/core.js                路由、模型目录和 TOML 生成
 lib/store.js               明文 JSON 持久化
+lib/codex-sessions.js      Codex 旧会话扫描、备份与 provider 迁移
 server.js                  Fastify HTTP API 与转发网关
 vite.config.mjs            Vite 开发代理与构建配置
 scripts/dev.js             同时启动 Vite 和本地网关
@@ -182,7 +202,7 @@ npm run test:coverage
 npm run check
 ```
 
-测试覆盖供应商 CRUD、明文持久化、模型目录、默认模型、配置写入、工作流路由、代理鉴权、错误处理和 SSE 流式转发。测试策略、风险分级和覆盖率门槛见 [docs/TESTING.md](./docs/TESTING.md)。
+测试覆盖供应商 CRUD、明文持久化、模型目录、默认模型、配置写入、SQLite 与 rollout 旧会话迁移、自动备份、工作流路由、代理鉴权、错误处理和 SSE 流式转发。测试策略、风险分级和覆盖率门槛见 [docs/TESTING.md](./docs/TESTING.md)。
 
 ## License
 

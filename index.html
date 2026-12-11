@@ -140,7 +140,15 @@
             </div>
             <button class="btn btn-secondary" id="copyConfigBtn" type="button">复制配置</button>
           </div>
-          <p>写入配置后，请完全退出并重开 Codex，再新建会话使用聚合模型。旧会话可能仍绑定原供应商，仅切换模型不会切换请求地址。</p>
+          <p>写入配置后，请完全退出并重开 Codex。旧会话可能仍绑定原供应商，可在这里扫描并迁移。</p>
+          <div class="session-repair-box">
+            <div class="session-repair-copy">
+              <strong>修复旧会话 provider</strong>
+              <span>仅迁移能唯一匹配当前模型的 custom 会话；写库前自动创建数据库备份。</span>
+            </div>
+            <button class="btn btn-secondary" id="repairSessionsBtn" type="button">扫描并修复</button>
+            <div class="session-repair-result" id="sessionRepairResult" role="status" aria-live="polite" hidden></div>
+          </div>
           <pre class="config-code"><code id="configSnippet"></code></pre>
           <div class="config-paths">
             <div>
@@ -150,6 +158,10 @@
             <div>
               <span>模型目录</span>
               <code id="catalogPath">读取中…</code>
+            </div>
+            <div>
+              <span>会话数据库</span>
+              <code id="sessionDbPath">读取中…</code>
             </div>
           </div>
         </article>

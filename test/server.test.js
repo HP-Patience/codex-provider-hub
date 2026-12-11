@@ -4,6 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 
 const { createHubServer, parseModelResponse } = require('../server');
 
@@ -81,6 +82,26 @@ async function fakeUpstream(t) {
   const port = await listenNode(server);
   t.after(() => closeNode(server));
   return { server, port, seen, baseUrl: `http://127.0.0.1:${port}` };
+}
+
+function createSessionDatabase(codexHome, rows) {
+  const filePath = path.join(codexHome, 'state_5.sqlite');
+  const db = new DatabaseSync(filePath);
+  db.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, model TEXT, model_provider TEXT)');
+  const insert = db.prepare('INSERT INTO threads (id, title, model, model_provider) VALUES (?, ?, ?, ?)');
+  for (const row of rows) insert.run(row.id, row.title || '', row.model, row.model_provider);
+  db.close();
+  return filePath;
+}
+
+function readSessionThread(filePath, id) {
+  const db = new DatabaseSync(filePath, { readOnly: true });
+  try {
+    const row = db.prepare('SELECT model, model_provider FROM threads WHERE id = ?').get(id);
+    return { ...row };
+  } finally {
+    db.close();
+  }
 }
 
 async function addProvider(hub, overrides = {}) {
@@ -216,6 +237,66 @@ test('apply patches Codex config, writes catalog, and creates a backup', async (
 
   const catalog = JSON.parse(fs.readFileSync(hub.catalogPath, 'utf8'));
   assert.equal(catalog.models[0].slug, 'ccs-acme-cloud/gpt-5.2');
+});
+
+test('apply repairs old sessions before writing Codex config', async (t) => {
+  const hub = await makeHub(t);
+  await addProvider(hub);
+  const configPath = path.join(hub.codexHome, 'config.toml');
+  fs.writeFileSync(configPath, 'model = "old"\n');
+  const dbPath = createSessionDatabase(hub.codexHome, [
+    { id: 'old', model: 'ccs-acme-cloud/gpt-5.2', model_provider: 'custom' },
+  ]);
+
+  const result = await jsonFetch(`${hub.baseUrl}/api/codex/apply`, { method: 'POST', body: '{}' });
+  assert.equal(result.response.status, 200);
+  assert.equal(result.body.sessionRepair.repaired, 1);
+  assert.equal(result.body.sessionRepair.dbRepaired, 1);
+  assert.equal(readSessionThread(dbPath, 'old').model_provider, 'providerhub');
+  assert.match(fs.readFileSync(configPath, 'utf8'), /model = "ccs-acme-cloud\/gpt-5.2"/);
+});
+
+test('session repair API migrates matched custom sessions and creates a backup', async (t) => {
+  const hub = await makeHub(t);
+  await addProvider(hub);
+  const dbPath = createSessionDatabase(hub.codexHome, [
+    { id: 'exact', model: 'ccs-acme-cloud/gpt-5.2', model_provider: 'custom' },
+    { id: 'bare', model: 'gpt-5.2', model_provider: 'custom' },
+    { id: 'unknown', model: 'retired', model_provider: 'custom' },
+    { id: 'official', model: 'gpt-5.2', model_provider: 'openai' },
+  ]);
+
+  const state = await jsonFetch(`${hub.baseUrl}/api/state`);
+  assert.equal(state.body.codex.sessions.databasePath, dbPath);
+
+  const scan = await jsonFetch(`${hub.baseUrl}/api/codex/sessions/scan`, { method: 'POST', body: '{}' });
+  assert.equal(scan.response.status, 200);
+  assert.equal(scan.body.customThreads, 3);
+  assert.equal(scan.body.repairable, 2);
+  assert.equal(scan.body.repaired, 0);
+  assert.equal(scan.body.skippedUnsupported, 1);
+
+  const repair = await jsonFetch(`${hub.baseUrl}/api/codex/sessions/repair`, { method: 'POST', body: '{}' });
+  assert.equal(repair.response.status, 200);
+  assert.equal(repair.body.repaired, 2);
+  assert.ok(fs.existsSync(repair.body.backupPath));
+  assert.deepEqual(readSessionThread(dbPath, 'exact'), {
+    model: 'ccs-acme-cloud/gpt-5.2',
+    model_provider: 'providerhub',
+  });
+  assert.deepEqual(readSessionThread(dbPath, 'bare'), {
+    model: 'ccs-acme-cloud/gpt-5.2',
+    model_provider: 'providerhub',
+  });
+  assert.equal(readSessionThread(dbPath, 'unknown').model_provider, 'custom');
+  assert.equal(readSessionThread(dbPath, 'official').model_provider, 'openai');
+});
+
+test('session repair API reports a missing Codex database', async (t) => {
+  const hub = await makeHub(t);
+  const result = await jsonFetch(`${hub.baseUrl}/api/codex/sessions/repair`, { method: 'POST', body: '{}' });
+  assert.equal(result.response.status, 404);
+  assert.match(result.body.error.message, /会话数据库/);
 });
 
 test('provider CRUD persists structured model settings', async (t) => {
