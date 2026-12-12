@@ -61,6 +61,12 @@ npm run dev
 
 打开 `http://127.0.0.1:5173` 即可使用，修改 `src/` 下的文件会自动热更新。
 
+开发启动器会先检查 `8787` 和 `5173`：
+
+- 如果端口由本项目的旧实例占用，会安全结束后重新启动，方便加载后端修改。
+- 如果端口无法确认归属或由其他项目占用，不会结束对方进程，而是自动改用后续空闲端口。
+- 使用备用端口时，终端会打印实际的 UI 和网关地址；如果 Codex 需要连接备用网关，请在该实例的 UI 中重新写入 Codex 配置。
+
 生产模式：
 
 ```powershell
@@ -89,6 +95,7 @@ model_provider = "providerhub"
 model = "ccs-commandcode/deepseek/deepseek-v4.1-flash"
 model_catalog_json = "E:\\path\\to\\data\\model-catalog.json"
 model_reasoning_effort = "high"
+model_auto_compact_token_limit = 700000
 
 [model_providers.providerhub]
 name = "Provider Hub"
@@ -96,6 +103,8 @@ base_url = "http://127.0.0.1:8787/v1"
 wire_api = "responses"
 requires_openai_auth = false
 ```
+
+模型目录会把自动压缩阈值限制在最多 `700000` token。经常处理截图或大段工具输出时，这可以减少单个 Codex 会话持续膨胀。模型代理接口默认允许最大 `128 MiB` 请求体，管理接口仍保持 `32 MiB`；如需调整代理上限，可在启动前设置 `PROXY_BODY_LIMIT_BYTES`。
 
 写回前会备份到：
 

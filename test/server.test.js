@@ -196,6 +196,33 @@ test('responses gateway strips the provider prefix and forwards auth', async (t)
   assert.deepEqual(JSON.parse(forwarded.text), { model: 'gpt-5.2', input: 'hello' });
 });
 
+test('proxy routes accept larger bodies without relaxing management routes', async (t) => {
+  const upstream = await fakeUpstream(t);
+  const hub = await makeHub(t, { bodyLimit: 1024, proxyBodyLimit: 8192 });
+  await addProvider(hub, { baseUrl: `${upstream.baseUrl}/v1` });
+
+  const oversizedAdmin = await jsonFetch(`${hub.baseUrl}/api/providers`, {
+    method: 'POST',
+    body: JSON.stringify({
+      name: 'Oversized',
+      baseUrl: 'https://api.acme.test/v1',
+      models: ['gpt-5.2'],
+      padding: 'x'.repeat(2048),
+    }),
+  });
+  assert.equal(oversizedAdmin.response.status, 413);
+
+  const proxied = await jsonFetch(`${hub.baseUrl}/v1/responses`, {
+    method: 'POST',
+    body: JSON.stringify({
+      model: 'ccs-acme-cloud/gpt-5.2',
+      input: 'x'.repeat(2048),
+    }),
+  });
+  assert.equal(proxied.response.status, 200);
+  assert.equal(proxied.body.model, 'gpt-5.2');
+});
+
 test('unknown aggregated model is rejected without calling upstream', async (t) => {
   const upstream = await fakeUpstream(t);
   const hub = await makeHub(t);
@@ -703,6 +730,9 @@ test('health reports the gateway and malformed aggregated IDs are rejected', asy
   const health = await jsonFetch(`${hub.baseUrl}/health`);
   assert.equal(health.response.status, 200);
   assert.equal(health.body.ok, true);
+  assert.equal(health.body.service, 'codex-provider-hub');
+  assert.equal(path.resolve(health.body.projectRoot), path.resolve(__dirname, '..'));
+  assert.equal(health.body.pid, process.pid);
   assert.equal(health.body.gateway, `${hub.baseUrl}/v1`);
 
   const invalid = await jsonFetch(`${hub.baseUrl}/v1/responses`, {

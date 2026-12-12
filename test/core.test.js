@@ -190,6 +190,7 @@ test('Codex snippet and config patch sync the selected default reasoning level',
     defaultReasoningLevel: 'medium',
   });
   assert.match(snippet, /model_reasoning_effort = "medium"/);
+  assert.match(snippet, /model_auto_compact_token_limit = 700000/);
 
   const output = patchCodexConfig('model = "old"\nmodel_reasoning_effort = "high"\n', {
     gatewayUrl: 'http://127.0.0.1:8787/v1',
@@ -198,5 +199,7 @@ test('Codex snippet and config patch sync the selected default reasoning level',
     defaultReasoningLevel: 'medium',
   });
   assert.equal((output.match(/model_reasoning_effort/g) || []).length, 1);
+  assert.equal((output.match(/model_auto_compact_token_limit/g) || []).length, 1);
   assert.match(output, /model_reasoning_effort = "medium"/);
+  assert.match(output, /model_auto_compact_token_limit = 700000/);
 });

@@ -20,7 +20,14 @@ const { createStore, writeJsonAtomic } = require('./lib/store');
 const { findCodexStateDatabase, scanCodexSessions, repairCodexSessions } = require('./lib/codex-sessions');
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
+const DEFAULT_PROXY_BODY_BYTES = 128 * 1024 * 1024;
 const DEFAULT_PORT = 8787;
+const SERVICE_ID = 'codex-provider-hub';
+
+function parseBodyLimit(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
 
 function sendJson(reply, status, body) {
   return reply
@@ -215,6 +222,14 @@ function createHubServer(options = {}) {
   const catalogPath = path.join(dataDir, 'model-catalog.json');
   const configPath = path.join(codexHome, 'config.toml');
   const store = createStore(providersPath);
+  const bodyLimit = parseBodyLimit(
+    options.bodyLimit ?? process.env.MAX_BODY_BYTES,
+    MAX_BODY_BYTES,
+  );
+  const proxyBodyLimit = parseBodyLimit(
+    options.proxyBodyLimit ?? process.env.PROXY_BODY_LIMIT_BYTES,
+    Math.max(bodyLimit, DEFAULT_PROXY_BODY_BYTES),
+  );
 
   function readState() {
     const data = store.read();
@@ -474,7 +489,7 @@ function createHubServer(options = {}) {
   }
 
   const app = Fastify({
-    bodyLimit: MAX_BODY_BYTES,
+    bodyLimit,
     logger: options.logger || false,
   });
 
@@ -516,6 +531,9 @@ function createHubServer(options = {}) {
 
   app.get('/health', async (request, reply) => sendJson(reply, 200, {
     ok: true,
+    service: SERVICE_ID,
+    projectRoot: __dirname,
+    pid: process.pid,
     gateway: gatewayUrl(),
   }));
 
@@ -624,9 +642,21 @@ function createHubServer(options = {}) {
     return sendJson(reply, 200, { id: row.id, object: 'model', created: 0, owned_by: row.providerName });
   });
 
-  app.post('/v1/responses', async (request, reply) => proxyOpenAi(request, reply, 'responses'));
-  app.post('/v1/responses/compact', async (request, reply) => proxyOpenAi(request, reply, 'responses/compact'));
-  app.post('/v1/chat/completions', async (request, reply) => proxyOpenAi(request, reply, 'chat/completions'));
+  app.post(
+    '/v1/responses',
+    { bodyLimit: proxyBodyLimit },
+    async (request, reply) => proxyOpenAi(request, reply, 'responses'),
+  );
+  app.post(
+    '/v1/responses/compact',
+    { bodyLimit: proxyBodyLimit },
+    async (request, reply) => proxyOpenAi(request, reply, 'responses/compact'),
+  );
+  app.post(
+    '/v1/chat/completions',
+    { bodyLimit: proxyBodyLimit },
+    async (request, reply) => proxyOpenAi(request, reply, 'chat/completions'),
+  );
 
   if (fs.existsSync(publicDir)) {
     app.register(fastifyStatic, {
